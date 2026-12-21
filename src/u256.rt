@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Fixed-width 256-bit and 512-bit unsigned integer arithmetic (`[u64; 4]` / `[u64; 8]` little-endian limbs).
+
+use std::cmp::Ordering;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct U256(pub [u64; 4]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct U512(pub [u64; 8]);
+
+impl U256 {
+    pub const ZERO: U256 = U256([0, 0, 0, 0]);
+    pub const ONE: U256 = U256([1, 0, 0, 0]);
+    pub const MAX: U256 = U256([u64::MAX, u64::MAX, u64::MAX, u64::MAX]);
+
+    pub const fn from_u64(v: u64) -> U256 {
+        U256([v, 0, 0, 0])
+    }
+
+    pub const fn from_u128(v: u128) -> U256 {
+        U256([v as u64, (v >> 64) as u64, 0, 0])
+    }
+
+    pub fn to_u128(self) -> Option<u128> {
+        if self.0[2] != 0 || self.0[3] != 0 {
+            None
+        } else {
+            Some((self.0[0] as u128) | ((self.0[1] as u128) << 64))
+        }
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.0[0] == 0 && self.0[1] == 0 && self.0[2] == 0 && self.0[3] == 0
+    }
+
+    pub fn bit(&self, idx: usize) -> bool {
+        if idx >= 256 {
+            return false;
+        }
+        ((self.0[idx >> 6] >> (idx & 63)) & 1) != 0
+    }
+
+    pub fn from_be_bytes(b: &[u8; 32]) -> U256 {
+        let l3 = u64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+        let l2 = u64::from_be_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+        let l1 = u64::from_be_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]);
+        let l0 = u64::from_be_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]]);
+        U256([l0, l1, l2, l3])
+    }
+
+    pub fn to_be_bytes(&self) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        out[0..8].copy_from_slice(&self.0[3].to_be_bytes());
+        out[8..16].copy_from_slice(&self.0[2].to_be_bytes());
+        out[16..24].copy_from_slice(&self.0[1].to_be_bytes());
+        out[24..32].copy_from_slice(&self.0[0].to_be_bytes());
+        out
+    }
+
+    pub fn add_carrying(&self, rhs: &U256) -> (U256, bool) {
+        let mut out = [0u64; 4];
+        let mut carry = 0u128;
+        let mut i = 0;
+        while i < 4 {
+            let sum = (self.0[i] as u128) + (rhs.0[i] as u128) + carry;
+            out[i] = sum as u64;
+            carry = sum >> 64;
+            i += 1;
+        }
+        (U256(out), carry != 0)
+    }
+
+    pub fn checked_add(&self, rhs: &U256) -> Option<U256> {
+        let (res, overflow) = self.add_carrying(rhs);
+        if overflow { None } else { Some(res) }
+    }
+
+    pub fn sub_borrowing(&self, rhs: &U256) -> (U256, bool) {
+        let mut out = [0u64; 4];
+        let mut borrow = 0i128;
+        let mut i = 0;
+        while i < 4 {
+            let diff = (self.0[i] as i128) - (rhs.0[i] as i128) - borrow;
+            if diff < 0 {
+                out[i] = (diff + (1i128 << 64)) as u64;
+                borrow = 1;
+            } else {
+                out[i] = diff as u64;
+                borrow = 0;
+            }
+            i += 1;
+        }
+        (U256(out), borrow != 0)
+    }
+
+    pub fn checked_sub(&self, rhs: &U256) -> Option<U256> {
+        let (res, borrow) = self.sub_borrowing(rhs);
+        if borrow { None } else { Some(res) }
+    }
+
+    pub fn widening_mul(&self, rhs: &U256) -> U512 {
+        let mut out = [0u64; 8];
+        let mut i = 0;
+        while i < 4 {
+            let mut carry = 0u128;
+            let mut j = 0;
+            while j < 4 {
+                let prod =
+                    (self.0[i] as u128) * (rhs.0[j] as u128) + (out[i + j] as u128) + carry;
+                out[i + j] = prod as u64;
+                carry = prod >> 64;
+                j += 1;
+            }
+            out[i + 4] = carry as u64;
+            i += 1;
+        }
+        U512(out)
+    }
+
+    pub fn div_rem(&self, divisor: &U256) -> Option<(U256, U256)> {
+        if divisor.is_zero() {
+            return None;
+        }
+        let mut q = U256::ZERO;
+        let mut r = U256::ZERO;
+        let mut i = 255isize;
+        while i >= 0 {
+            r = r.shl1();
+            if self.bit(i as usize) {
+                r.0[0] |= 1;
+            }
+            if r >= *divisor {
+                r = r.sub_borrowing(divisor).0;
+                q.0[(i as usize) >> 6] |= 1u64 << ((i as usize) & 63);
+            }
+            i -= 1;
+        }
+        Some((q, r))
+    }
+
+    fn shl1(&self) -> U256 {
+        let mut out = [0u64; 4];
+        out[0] = self.0[0] << 1;
+        out[1] = (self.0[1] << 1) | (self.0[0] >> 63);
+        out[2] = (self.0[2] << 1) | (self.0[1] >> 63);
+        out[3] = (self.0[3] << 1) | (self.0[2] >> 63);
+        U256(out)
+    }
+
+    pub fn mod_add(&self, rhs: &U256, modulus: &U256) -> U256 {
+        let (sum, carry) = self.add_carrying(rhs);
+        if carry || sum >= *modulus {
+            sum.sub_borrowing(modulus).0
+        } else {
+            sum
+        }
+    }
+
+    pub fn mod_sub(&self, rhs: &U256, modulus: &U256) -> U256 {
+        let (diff, borrow) = self.sub_borrowing(rhs);
+        if borrow {
+            diff.add_carrying(modulus).0
+        } else {
+            diff
+        }
+    }
+
+    pub fn mod_mul(&self, rhs: &U256, modulus: &U256) -> U256 {
+        let wide = self.widening_mul(rhs);
+        wide.rem_u256(modulus)
+    }
+
+    pub fn mod_pow(&self, exp: &U256, modulus: &U256) -> U256 {
+        let mut result = U256::ONE;
+        let mut base = self.div_rem(modulus).map(|(_, r)| r).unwrap_or(*self);
+        let mut i = 0;
+        while i < 256 {
+            if exp.bit(i) {
+                result = result.mod_mul(&base, modulus);
+            }
+            base = base.mod_mul(&base, modulus);
+            i += 1;
+        }
+        result
+    }
+
+    /// Computes modular inverse $a^{-1} \bmod p$ for prime $p$ using Fermat's Little Theorem $a^{p-2} \bmod p$.
+    pub fn mod_inv_prime(&self, prime: &U256) -> Option<U256> {
+        if self.is_zero() {
+            return None;
+        }
+        let two = U256::from_u64(2);
+        let exp = prime.checked_sub(&two)?;
+        Some(self.mod_pow(&exp, prime))
+    }
+}
+
+impl Ord for U256 {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let mut i = 4;
+        while i > 0 {
+            i -= 1;
+            if self.0[i] != other.0[i] {
+                return self.0[i].cmp(&other.0[i]);
+            }
+        }
+        Ordering::Equal
+    }
+}
+
+impl PartialOrd for U256 {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl U512 {
+    pub fn bit(&self, idx: usize) -> bool {
+        if idx >= 512 {
+            return false;
+        }
+        ((self.0[idx >> 6] >> (idx & 63)) & 1) != 0
+    }
+
+    pub fn div_rem_u256(&self, divisor: &U256) -> Option<(U512, U256)> {
+        if divisor.is_zero() {
+            return None;
+        }
+        let mut q = U512([0; 8]);
+        let mut r = U256::ZERO;
+        let mut i = 511isize;
+        while i >= 0 {
+            let carry_bit = (r.0[3] >> 63) != 0;
+            r = r.shl1();
+            if self.bit(i as usize) {
+                r.0[0] |= 1;
+            }
+            if carry_bit || r >= *divisor {
+                r = r.sub_borrowing(divisor).0;
+                q.0[(i as usize) >> 6] |= 1u64 << ((i as usize) & 63);
+            }
+            i -= 1;
+        }
+        Some((q, r))
+    }
+
+    pub fn rem_u256(&self, modulus: &U256) -> U256 {
+        self.div_rem_u256(modulus).map(|(_, r)| r).unwrap_or(U256::ZERO)
+    }
+
+    pub fn low_u256(&self) -> Option<U256> {
+        if self.0[4] != 0 || self.0[5] != 0 || self.0[6] != 0 || self.0[7] != 0 {
+            None
+        } else {
+            Some(U256([self.0[0], self.0[1], self.0[2], self.0[3]]))
+        }
+    }
+}

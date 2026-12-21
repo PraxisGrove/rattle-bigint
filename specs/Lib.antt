@@ -1,0 +1,5 @@
+from RattleGenerated.Prelude use Bool, ltb, ℕ
+
+-- Non-zero modulus precondition for rattle-bigint modular operations.
+abbrev pub non_zero_modulus : ℕ → Bool
+non_zero_modulus m = ltb 0 m

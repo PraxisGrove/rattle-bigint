@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! `rattle-bigint`: Fixed `U256` / `U512` and arbitrary-precision `BigUint` modular arithmetic for Rattle.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+pub mod biguint;
+pub mod u256;
+
+pub use biguint::BigUint;
+pub use u256::{U256, U512};

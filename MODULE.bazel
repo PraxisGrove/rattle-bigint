@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""rattle-bigint: Fixed 256/512-bit unsigned integers and arbitrary-precision BigUint modular arithmetic for Rattle."""
+
+module(
+    name = "rattle_bigint",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
