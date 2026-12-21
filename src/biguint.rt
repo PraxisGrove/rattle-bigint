@@ -273,8 +273,8 @@ mod tests {
         assert_eq!(a.mod_mul(&inv, &p), U256::ONE);
 
         // RSA-style modular exponentiation: m = 42, e = 65537, p = 65521, q = 65519
-        let n = BigUint::from_u64(65_521 * 65_519);
-        let phi = (65_521 - 1) * (65_519 - 1);
+        let n = BigUint::from_u64(65_521u64 * 65_519u64);
+        let phi = (65_521u64 - 1) * (65_519u64 - 1);
         // Find d such that (65537 * d) % phi == 1 via extended Euclid
         let e_u = 65_537i128;
         let phi_i = phi as i128;
